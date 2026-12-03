@@ -1,0 +1,56 @@
+{
+  "schema_version": "1.1.0",
+  "generated_at": "2026-12-03T00:00:00Z",
+  "target": "example-service",
+  "audit_status": "FAIL",
+  "coverage": {
+    "files_scanned": 42,
+    "files_skipped_size": 0,
+    "files_skipped_binary": 3,
+    "files_skipped_error": 0,
+    "files_excluded": 0,
+    "max_file_bytes": 5242880
+  },
+  "summary": {
+    "total": 3,
+    "by_risk": {
+      "CRITICAL": 2,
+      "HIGH": 1,
+      "MEDIUM": 0,
+      "LOW": 0,
+      "INFO": 0
+    }
+  },
+  "findings": [
+    {
+      "file": "src/db/pool.rs",
+      "line": 42,
+      "category": "database_transport",
+      "primitive_detected": "PG_SSLMODE_UNVERIFIED",
+      "risk_level": "CRITICAL",
+      "remediation_mode": "HYBRID_PQC_OR_PSK_TUNNEL",
+      "evidence": "sslmode=require",
+      "notes": "Upgrade to sslmode=verify-full with TLS 1.3 RFC 10024 hybrid KEX or encapsulate inside a PSK-hardened private tunnel."
+    },
+    {
+      "file": "scripts/nightly-backup.sh",
+      "line": 18,
+      "category": "backup_encryption",
+      "primitive_detected": "GPG_CLASSICAL_BACKUP",
+      "risk_level": "CRITICAL",
+      "remediation_mode": "MIGRATE_AGE_PQC_OR_SYMMETRIC_BACKUP",
+      "evidence": "gpg --encrypt --recipient ops@example.com",
+      "notes": "Replace RSA/PGP backup encryption with symmetric 256-bit AEAD (Mode B / offline KEK) or age v1.4+ mlkem768x25519 (Mode A / A+)."
+    },
+    {
+      "file": "Cargo.toml",
+      "line": 14,
+      "category": "dependency_primitive",
+      "primitive_detected": "RUSTLS_RING_NO_PQC",
+      "risk_level": "HIGH",
+      "remediation_mode": "SWITCH_RUSTLS_AWS_LC_RS",
+      "evidence": "sqlx = { version = \"0.8\", features = [\"runtime-tokio\", \"tls-rustls-ring\"] }",
+      "notes": "rustls with ring does not support RFC 10024 PQC hybrid KEX; switch to tls-rustls-aws-lc-rs and verify negotiated groups on the wire."
+    }
+  ]
+}

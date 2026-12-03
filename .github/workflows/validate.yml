@@ -1,0 +1,24 @@
+name: Validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run unit tests and markdown link checks
+        run: python3 -m unittest discover -s tests -v
+      - name: Run CBOM schema and example self-check
+        run: python3 tools/cbom_scan.py --self-check
+      - name: Check bash example syntax
+        run: bash -n examples/age-pq-backup.sh

@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/zsoXi/pqc-agent-playbook/schemas/cbom.schema.json",
+  "title": "Cryptographic Bill of Materials (CBOM) Report",
+  "description": "Machine-validated output schema for autonomous agent cryptographic inventories, including explicit scan coverage and PASS/FAIL/UNKNOWN audit status.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at",
+    "target",
+    "audit_status",
+    "coverage",
+    "summary",
+    "findings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.1.0"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1
+    },
+    "audit_status": {
+      "type": "string",
+      "enum": ["PASS", "FAIL", "UNKNOWN"],
+      "description": "FAIL when any CRITICAL/HIGH finding exists; UNKNOWN when files were skipped or unreadable with no FAIL findings; PASS only when 100% of in-scope files were scanned cleanly with zero CRITICAL/HIGH findings."
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "files_scanned",
+        "files_skipped_size",
+        "files_skipped_binary",
+        "files_skipped_error",
+        "files_excluded",
+        "max_file_bytes"
+      ],
+      "properties": {
+        "files_scanned": { "type": "integer", "minimum": 0 },
+        "files_skipped_size": { "type": "integer", "minimum": 0 },
+        "files_skipped_binary": { "type": "integer", "minimum": 0 },
+        "files_skipped_error": { "type": "integer", "minimum": 0 },
+        "files_excluded": { "type": "integer", "minimum": 0 },
+        "max_file_bytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "by_risk"],
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "by_risk": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"],
+          "properties": {
+            "CRITICAL": { "type": "integer", "minimum": 0 },
+            "HIGH": { "type": "integer", "minimum": 0 },
+            "MEDIUM": { "type": "integer", "minimum": 0 },
+            "LOW": { "type": "integer", "minimum": 0 },
+            "INFO": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    }
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "category",
+        "primitive_detected",
+        "risk_level",
+        "remediation_mode"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Repository-relative POSIX path to the file containing the finding."
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based line number of the match (use 1 for file-level artifact findings)."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "database_transport",
+            "database_auth",
+            "transport_tls",
+            "ssh_transport",
+            "ssh_auth",
+            "envelope_key_wrapping",
+            "auth_tokens",
+            "backup_encryption",
+            "key_material_artifact",
+            "dependency_primitive",
+            "source_crypto_usage",
+            "iac_pki_curve",
+            "deprecated_pqc"
+          ]
+        },
+        "primitive_detected": {
+          "type": "string",
+          "minLength": 1
+        },
+        "risk_level": {
+          "type": "string",
+          "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
+        },
+        "remediation_mode": {
+          "type": "string",
+          "enum": [
+            "HYBRID_PQC_OR_PSK_TUNNEL",
+            "ENFORCE_TLS_1_3_HYBRID_KEX",
+            "ENFORCE_SCRAM_CHANNEL_BINDING",
+            "SWITCH_RUSTLS_AWS_LC_RS",
+            "MIGRATE_SYMMETRIC_OR_HYBRID_KEM_WRAP",
+            "MIGRATE_TOKEN_SIGNING",
+            "MIGRATE_AGE_PQC_OR_SYMMETRIC_BACKUP",
+            "UPGRADE_OPENSSH_PQC",
+            "MIGRATE_LEGACY_CURVE_OR_SIGNATURE",
+            "REPLACE_DEPRECATED_PRIMITIVE",
+            "REMOVE_OR_ROTATE_KEY_ARTIFACT",
+            "AUDIT_DEPENDENCY_USAGE"
+          ]
+        },
+        "evidence": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Sanitized snippet identifying the finding; must never contain secrets or private key material."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        }
+      }
+    }
+  }
+}

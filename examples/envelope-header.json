@@ -1,0 +1,12 @@
+{
+  "v": 2,
+  "alg": "XCHACHA20_POLY1305",
+  "kdf": "BLAKE3",
+  "kek_id": "kek-2026-12-sym-01",
+  "kek_wrap": "SYMMETRIC_AEAD",
+  "salt": "U0FMVDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
+  "key_commitment": "Q09NTUlUMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
+  "aad_context": "tenant:01JEXAMPLE0000000000000001|table:secret_records|col:ciphertext|row:01JEXAMPLE0000000000000099",
+  "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "ciphertext": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJC"
+}

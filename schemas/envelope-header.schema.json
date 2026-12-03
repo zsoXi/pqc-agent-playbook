@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/zsoXi/pqc-agent-playbook/schemas/envelope-header.schema.json",
+  "title": "Self-Describing Key-Committing AEAD Ciphertext Envelope",
+  "description": "Versioned, crypto-agile ciphertext envelope for database columns, secret stores, and blobs. Implementations MUST authenticate header fields (v, alg, kdf, kek_id, salt) together with aad_context as AEAD Associated Authenticated Data (AAD), and MUST derive per-record encryption subkeys and key-commitment tags via the specified KDF when multi-key ambiguity applies.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "alg",
+    "kdf",
+    "kek_id",
+    "aad_context",
+    "nonce",
+    "ciphertext"
+  ],
+  "properties": {
+    "v": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Envelope format version."
+    },
+    "alg": {
+      "type": "string",
+      "enum": [
+        "XCHACHA20_POLY1305",
+        "AES_256_GCM",
+        "AES_256_GCM_SIV"
+      ],
+      "description": "256-bit AEAD algorithm used to encrypt the payload."
+    },
+    "kdf": {
+      "type": "string",
+      "enum": [
+        "BLAKE3",
+        "HKDF_SHA384",
+        "HKDF_SHA512",
+        "SHAKE256"
+      ],
+      "description": "Key derivation function used to derive per-record subkeys and optional key-commitment tags."
+    },
+    "kek_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{3,128}$",
+      "description": "Identifier of the symmetric or PQC-hybrid Key Encryption Key."
+    },
+    "kek_wrap": {
+      "type": "string",
+      "enum": [
+        "SYMMETRIC_AES_256_KW",
+        "SYMMETRIC_AEAD",
+        "HYBRID_X25519_MLKEM768",
+        "HYBRID_SECP384R1_MLKEM1024",
+        "HYBRID_P384_FRODOKEM1344_SHAKE"
+      ],
+      "description": "Optional explicit key-wrapping suite when wrapped_dek is present."
+    },
+    "wrapped_dek": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/=_-]+$",
+      "description": "Optional base64/base64url encoded wrapped Data Encryption Key."
+    },
+    "salt": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/=_-]{22,64}$",
+      "description": "Recommended 256-bit random per-record salt (base64/base64url) used to derive an isolated record subkey via KDF(DEK, salt || aad_context)."
+    },
+    "key_commitment": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/=_-]{32,88}$",
+      "description": "Optional 256-bit key-commitment tag KDF(DEK, 'commit' || salt || header_canonical || aad_context) verified in constant time before AEAD decryption to prevent multi-key ciphertext ambiguity."
+    },
+    "aad_context": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "Canonical record-binding context (for example: tenant:<id>|table:<name>|col:<name>|row:<id>) authenticated as AEAD AAD alongside header fields."
+    },
+    "nonce": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/=_-]{16,64}$",
+      "description": "Base64/base64url encoded AEAD nonce (24 bytes for XChaCha20-Poly1305; 12 bytes for AES-256-GCM with per-record derived subkey or AES-256-GCM-SIV)."
+    },
+    "ciphertext": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/=_-]+$",
+      "description": "Base64/base64url encoded ciphertext with authentication tag."
+    }
+  }
+}

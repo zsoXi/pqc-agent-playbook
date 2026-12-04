@@ -70,6 +70,12 @@ KEY_ARTIFACT_EXTS = {
     ".cer",
 }
 
+NON_SECRET_ENV_SUFFIXES = (".env.example", ".env.template", ".env.sample", ".env.dist")
+
+TEST_PATH_MARKERS = ("/tests/", "/test/", "/__tests__/", "/fixtures/")
+TEST_FILE_PATTERNS = ("test_*.py", "*_test.py", "*_test.rs", "*_test.go", "*.test.ts", "*.spec.ts", "*.test.js", "*.spec.js")
+DOC_EXTS = {".md", ".rst", ".txt", ".adoc"}
+
 DEPENDENCY_FILENAMES = {
     "Cargo.toml",
     "Cargo.lock",
@@ -110,8 +116,15 @@ DEP_PATTERN = re.compile(
     + r""")(?:[\s"'\]=:<>~^,]|$)"""
 )
 
-RUSTLS_RING_PATTERN = re.compile(r"""(?i)\btls-rustls-ring\b|\brustls-tls-webpki-roots\b""")
+RUSTLS_RING_PATTERN = re.compile(
+    r"""(?i)\btls-rustls-ring\b|\brustls-tls-webpki-roots(?!-no-provider)\b"""
+)
 NATIVE_TLS_PATTERN = re.compile(r"""(?i)\b(?:native-tls|runtime-tokio-native-tls|tls-native-tls)\b""")
+
+COMMENT_LINE_PATTERN = re.compile(r"^\s*(?://|#|;|/\*|\*)")
+PEM_PARSER_CALL_PATTERN = re.compile(
+    r"""(?i)\b(?:strip_prefix|strip_suffix|starts_with|ends_with|contains|replace|find)\s*\("""
+)
 
 LINE_RULES: tuple[dict[str, Any], ...] = (
     {
@@ -121,10 +134,11 @@ LINE_RULES: tuple[dict[str, Any], ...] = (
         "risk": "CRITICAL",
         "remediation": "HYBRID_PQC_OR_PSK_TUNNEL",
         "notes": "Require sslmode=verify-full (unless strictly local Unix socket or audited PSK tunnel) with TLS 1.3 hybrid KEX.",
+        "skip_comments": True,
     },
     {
         "pattern": re.compile(
-            r"(?i)\b(TLSv1(?:\.[012])?|TLS_?1_[012]|SSLv[23]|ssl_min_protocol_version\s*=\s*['\"]?TLSv1\.[012])\b"
+            r"(?i)\b(TLSv1(?:\.[012]|(?![.\d]))|TLS_?1_[012]|SSLv[23]|ssl_min_protocol_version\s*=\s*['\"]?TLSv1\.[012])\b"
         ),
         "category": "transport_tls",
         "primitive": "LEGACY_TLS_PROTOCOL",
@@ -134,7 +148,7 @@ LINE_RULES: tuple[dict[str, Any], ...] = (
     },
     {
         "pattern": re.compile(
-            r"(?i)^\s*ssl_ecdh_curve\s*[=\s]?\s*['\"]?[^\n#]*(?:X25519|prime256v1|secp256r1)"
+            r"(?i)^\s*ssl_ecdh_curve\s*[=\s]?\s*['\"]?(?!.*MLKEM)[^\n#]*(?:X25519|prime256v1|secp256r1)"
         ),
         "category": "transport_tls",
         "primitive": "CLASSICAL_ONLY_ECDH_CURVE",
@@ -278,7 +292,36 @@ def redact_snippet(text: str, max_len: int = 160) -> str:
     return cleaned
 
 
-def is_excluded(rel_path: str, exclude_globs: list[str]) -> bool:
+def is_secret_env_file(filename: str) -> bool:
+    lower = filename.lower()
+    if lower.endswith(NON_SECRET_ENV_SUFFIXES):
+        return False
+    return lower == ".env" or lower.endswith(".env") or lower.startswith(".env.")
+
+
+def is_test_path(rel_path: str) -> bool:
+    padded = "/" + rel_path.lower()
+    if any(marker in padded for marker in TEST_PATH_MARKERS):
+        return True
+    name = Path(rel_path).name.lower()
+    return any(fnmatch.fnmatch(name, pat) for pat in TEST_FILE_PATTERNS)
+
+
+def is_doc_path(rel_path: str) -> bool:
+    return Path(rel_path).suffix.lower() in DOC_EXTS
+
+
+def is_excluded(
+    rel_path: str,
+    exclude_globs: list[str],
+    *,
+    exclude_tests: bool = False,
+    exclude_docs: bool = False,
+) -> bool:
+    if exclude_tests and is_test_path(rel_path):
+        return True
+    if exclude_docs and is_doc_path(rel_path):
+        return True
     for pattern in exclude_globs:
         if fnmatch.fnmatch(rel_path, pattern) or fnmatch.fnmatch(Path(rel_path).name, pattern):
             return True
@@ -289,6 +332,9 @@ def scan_repository(
     root: Path,
     exclude_globs: list[str] | None = None,
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    *,
+    exclude_tests: bool = False,
+    exclude_docs: bool = False,
 ) -> dict[str, Any]:
     root = root.resolve()
     excludes = list(exclude_globs or [])
@@ -311,8 +357,30 @@ def scan_repository(
                 continue
             rel_path = full_path.relative_to(root).as_posix()
 
-            if excludes and is_excluded(rel_path, excludes):
+            if is_excluded(
+                rel_path,
+                excludes,
+                exclude_tests=exclude_tests,
+                exclude_docs=exclude_docs,
+            ):
                 coverage["files_excluded"] += 1
+                continue
+
+            # Flag live secret .env files by filename without opening contents.
+            if is_secret_env_file(filename):
+                findings.append(
+                    {
+                        "file": rel_path,
+                        "line": 1,
+                        "category": "key_material_artifact",
+                        "primitive_detected": "SECRET_ENV_FILE_PRESENT",
+                        "risk_level": "CRITICAL",
+                        "remediation_mode": "REMOVE_OR_ROTATE_KEY_ARTIFACT",
+                        "evidence": f"secret env file (not opened): {rel_path}",
+                        "notes": "Live .env file detected; content was intentionally not read. Remove from repository and rotate secrets.",
+                    }
+                )
+                coverage["files_scanned"] += 1
                 continue
 
             suffix = full_path.suffix.lower()
@@ -334,7 +402,8 @@ def scan_repository(
                         "notes": "Audit certificate/key algorithms (RSA/ECC) and ensure private key material is never committed.",
                     }
                 )
-                if suffix in {".p12", ".pfx", ".jks"}:
+                # Never read private key or keystore contents into memory.
+                if is_private:
                     coverage["files_scanned"] += 1
                     continue
 
@@ -422,9 +491,17 @@ def scan_repository(
                 continue
 
             for idx, line in enumerate(lines, start=1):
+                is_comment = bool(COMMENT_LINE_PATTERN.match(line))
                 matched_db_sslmode = False
                 for rule in LINE_RULES:
+                    if rule.get("skip_comments") and is_comment:
+                        continue
                     if rule["pattern"].search(line):
+                        if (
+                            rule["primitive"] == "EMBEDDED_PRIVATE_KEY_BLOCK"
+                            and PEM_PARSER_CALL_PATTERN.search(line)
+                        ):
+                            continue
                         if rule["primitive"] == "PG_SSLMODE_UNVERIFIED":
                             matched_db_sslmode = True
                         evidence = rule.get("static_evidence") or redact_snippet(line)
@@ -441,7 +518,7 @@ def scan_repository(
                             }
                         )
 
-                if not matched_db_sslmode:
+                if not matched_db_sslmode and not is_comment:
                     uri_match = PG_URI_PATTERN.search(line)
                     if uri_match and "sslmode=verify-full" not in uri_match.group(0).lower():
                         findings.append(
@@ -667,6 +744,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Glob pattern (repo-relative path or filename) to exclude. Repeatable.",
     )
     parser.add_argument(
+        "--exclude-tests",
+        action="store_true",
+        help="Exclude test directories and test files (tests/, *_test.*, test_*.py, *.spec.*).",
+    )
+    parser.add_argument(
+        "--exclude-docs",
+        action="store_true",
+        help="Exclude prose documentation files (*.md, *.rst, *.txt, *.adoc).",
+    )
+    parser.add_argument(
         "--max-file-bytes",
         type=int,
         default=DEFAULT_MAX_FILE_BYTES,
@@ -694,6 +781,8 @@ def main(argv: list[str] | None = None) -> int:
         target,
         exclude_globs=args.exclude,
         max_file_bytes=args.max_file_bytes,
+        exclude_tests=args.exclude_tests,
+        exclude_docs=args.exclude_docs,
     )
     rendered = json.dumps(report, indent=2) + "\n"
 

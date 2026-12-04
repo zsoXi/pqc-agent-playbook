@@ -39,10 +39,10 @@ python3 tools/cbom_scan.py --self-check
 bash -n examples/age-pq-backup.sh
 ```
 
-Gate CI pull requests on critical or high cryptographic regressions (use `--exclude` to skip documentation or negative test fixtures):
+Gate CI pull requests on critical or high cryptographic regressions (use `--exclude-docs` / `--exclude-tests` or `--exclude` to skip documentation and negative test fixtures):
 
 ```sh
-python3 tools/cbom_scan.py /path/to/target-repo --fail-on CRITICAL --exclude '*.md'
+python3 tools/cbom_scan.py /path/to/target-repo --fail-on CRITICAL --exclude-docs --exclude-tests
 ```
 
 ## Repository layout

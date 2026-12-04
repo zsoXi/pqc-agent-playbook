@@ -218,6 +218,71 @@ class TestCbomScanner(unittest.TestCase):
             )
             self.assertNotIn("MIIEFAKEKEYDATA", json.dumps(report))
 
+    def test_no_false_positives_on_tlsv13_mlkem_no_provider_comments_and_pem_parsers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "nginx.conf").write_text(
+                "ssl_protocols TLSv1.3;\n"
+                "ssl_ecdh_curve SecP384r1MLKEM1024:X25519MLKEM768;\n",
+                encoding="utf-8",
+            )
+            (root / "postgresql.conf").write_text(
+                "ssl_min_protocol_version = 'TLSv1.3'\n"
+                "ssl_groups = 'SecP384r1MLKEM1024:X25519MLKEM768'\n",
+                encoding="utf-8",
+            )
+            (root / "stunnel.conf").write_text(
+                "sslVersion = TLSv1.3\n",
+                encoding="utf-8",
+            )
+            (root / "Cargo.toml").write_text(
+                '[dependencies]\n'
+                'reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider"] }\n',
+                encoding="utf-8",
+            )
+            begin_marker = "-----BEGIN " + "PRIVATE KEY-----"
+            (root / "parser.rs").write_text(
+                "// Remote sslmode=disable is always overridden to VerifyFull.\n"
+                f'let body = pem.strip_prefix("{begin_marker}")?;\n',
+                encoding="utf-8",
+            )
+
+            report = cbom_scan.scan_repository(root)
+            self.assertEqual(cbom_scan.validate_cbom_report(report, self.cbom_schema), [])
+            self.assertEqual(report["findings"], [])
+            self.assertEqual(report["audit_status"], "PASS")
+
+    def test_live_env_and_key_files_flagged_without_reading_contents(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env").write_text("DATABASE_URL=secret_never_read_123\nsslmode=disable\n", encoding="utf-8")
+            (root / "prod.key").write_text("SUPER_SECRET_KEY_BODY_NEVER_READ\n", encoding="utf-8")
+            (root / "api.env.example").write_text("sslmode=verify-full\n", encoding="utf-8")
+
+            report = cbom_scan.scan_repository(root)
+            self.assertEqual(cbom_scan.validate_cbom_report(report, self.cbom_schema), [])
+            primitives = {f["primitive_detected"] for f in report["findings"]}
+            self.assertIn("SECRET_ENV_FILE_PRESENT", primitives)
+            self.assertIn("KEYSTORE_OR_PRIVATE_KEY_FILE", primitives)
+            self.assertNotIn("PG_SSLMODE_UNVERIFIED", primitives)
+            blob = json.dumps(report)
+            self.assertNotIn("secret_never_read_123", blob)
+            self.assertNotIn("SUPER_SECRET_KEY_BODY_NEVER_READ", blob)
+
+    def test_exclude_tests_and_exclude_docs_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / "tests/test_db.py").write_text("sslmode=disable\n", encoding="utf-8")
+            (root / "README.md").write_text("sslmode=require\n", encoding="utf-8")
+            (root / "app.conf").write_text("ssl_protocols TLSv1.3;\n", encoding="utf-8")
+
+            report = cbom_scan.scan_repository(root, exclude_tests=True, exclude_docs=True)
+            self.assertEqual(cbom_scan.validate_cbom_report(report, self.cbom_schema), [])
+            self.assertEqual(report["audit_status"], "PASS")
+            self.assertEqual(report["coverage"]["files_excluded"], 2)
+            self.assertEqual(report["findings"], [])
+
     def test_schema_validator_rejects_booleans_and_bad_dates(self) -> None:
         bad = json.loads((REPO_ROOT / "examples/cbom-sample.json").read_text("utf-8"))
         bad["generated_at"] = "not-a-date"
